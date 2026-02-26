@@ -1,7 +1,7 @@
 # GoLevel7
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/dshills/golevel7.svg)](https://pkg.go.dev/github.com/dshills/golevel7)
-[![Go Report Card](https://goreportcard.com/badge/github.com/dshills/golevel7)](https://goreportcard.com/report/github.com/dshills/golevel7)
+[![Go Reference](https://pkg.go.dev/badge/github.com/Alexander-68/golevel7v2.svg)](https://pkg.go.dev/github.com/Alexander-68/golevel7v2)
+[![Go Report Card](https://goreportcard.com/badge/github.com/Alexander-68/golevel7v2)](https://goreportcard.com/report/github.com/Alexander-68/golevel7v2)
 
 A comprehensive Go library for parsing, encoding, and manipulating HL7 v2.x healthcare messages.
 
@@ -19,7 +19,7 @@ A comprehensive Go library for parsing, encoding, and manipulating HL7 v2.x heal
 ## Installation
 
 ```bash
-go get github.com/dshills/golevel7
+go get github.com/Alexander-68/golevel7v2
 ```
 
 Requires Go 1.21 or later.
@@ -35,7 +35,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/dshills/golevel7/parse"
+    "github.com/Alexander-68/golevel7v2/parse"
 )
 
 func main() {
@@ -70,8 +70,8 @@ import (
     "log"
     "time"
 
-    "github.com/dshills/golevel7/marshal"
-    "github.com/dshills/golevel7/parse"
+    "github.com/Alexander-68/golevel7v2/marshal"
+    "github.com/Alexander-68/golevel7v2/parse"
 )
 
 type Patient struct {
@@ -109,8 +109,8 @@ package main
 import (
     "fmt"
 
-    "github.com/dshills/golevel7/parse"
-    "github.com/dshills/golevel7/validate"
+    "github.com/Alexander-68/golevel7v2/parse"
+    "github.com/Alexander-68/golevel7v2/validate"
 )
 
 func main() {
@@ -144,9 +144,9 @@ import (
     "context"
     "log"
 
-    "github.com/dshills/golevel7/ack"
-    "github.com/dshills/golevel7/hl7"
-    "github.com/dshills/golevel7/mllp"
+    "github.com/Alexander-68/golevel7v2/ack"
+    "github.com/Alexander-68/golevel7v2/hl7"
+    "github.com/Alexander-68/golevel7v2/mllp"
 )
 
 func main() {
@@ -181,8 +181,8 @@ import (
     "log"
     "time"
 
-    "github.com/dshills/golevel7/mllp"
-    "github.com/dshills/golevel7/parse"
+    "github.com/Alexander-68/golevel7v2/mllp"
+    "github.com/Alexander-68/golevel7v2/parse"
 )
 
 func main() {

@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dshills/golevel7/encode"
-	"github.com/dshills/golevel7/parse"
+	"github.com/Alexander-68/golevel7v2/encode"
+	"github.com/Alexander-68/golevel7v2/parse"
 )
 
 // Server defines the interface for an MLLP server.

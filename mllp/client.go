@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dshills/golevel7/encode"
-	"github.com/dshills/golevel7/hl7"
-	"github.com/dshills/golevel7/parse"
+	"github.com/Alexander-68/golevel7v2/encode"
+	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/Alexander-68/golevel7v2/parse"
 )
 
 // Client defines the interface for an MLLP client.

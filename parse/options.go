@@ -1,7 +1,7 @@
 // Package parse provides HL7 v2.x message parsing functionality.
 package parse
 
-import "github.com/dshills/golevel7/hl7"
+import "github.com/Alexander-68/golevel7v2/hl7"
 
 // Default parser configuration values.
 const (

@@ -13,7 +13,7 @@ This document outlines the phased implementation plan for GoLevel7 v2. The plan 
 **Objective**: Establish project structure, tooling, and development workflow.
 
 **Tasks**:
-1. Initialize Go module (`go mod init github.com/dshills/golevel7v2`)
+1. Initialize Go module (`go mod init github.com/Alexander-68/golevel7v2`)
 2. Create directory structure per specification
 3. Set up linting configuration (golangci-lint)
 4. Configure CI/CD pipeline (GitHub Actions)

@@ -3,7 +3,7 @@ package segments
 import (
 	"fmt"
 
-	"github.com/dshills/golevel7/hl7"
+	"github.com/Alexander-68/golevel7v2/hl7"
 )
 
 // PV1 represents the Patient Visit segment.

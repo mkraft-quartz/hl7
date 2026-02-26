@@ -1,7 +1,7 @@
 package segments
 
 import (
-	"github.com/dshills/golevel7/hl7"
+	"github.com/Alexander-68/golevel7v2/hl7"
 )
 
 // getFieldValue extracts a string value from a segment field at the given position.

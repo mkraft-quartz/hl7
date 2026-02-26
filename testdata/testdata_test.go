@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/dshills/golevel7/testdata"
+	"github.com/Alexander-68/golevel7v2/testdata"
 )
 
 func TestLoadADTA01(t *testing.T) {

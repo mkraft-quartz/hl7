@@ -5,7 +5,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/dshills/golevel7/hl7"
+	"github.com/Alexander-68/golevel7v2/hl7"
 )
 
 // Writer provides a streaming interface for writing HL7 messages.

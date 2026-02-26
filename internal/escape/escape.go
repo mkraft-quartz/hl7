@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/dshills/golevel7/hl7"
+	"github.com/Alexander-68/golevel7v2/hl7"
 )
 
 // Escaper handles HL7 escape sequence encoding and decoding.

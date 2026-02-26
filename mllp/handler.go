@@ -3,7 +3,7 @@ package mllp
 import (
 	"context"
 
-	"github.com/dshills/golevel7/hl7"
+	"github.com/Alexander-68/golevel7v2/hl7"
 )
 
 // Handler defines the interface for handling incoming HL7 messages.
