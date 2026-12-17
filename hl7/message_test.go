@@ -1193,3 +1193,40 @@ func TestMessage_AllSegments_Copy(t *testing.T) {
 		t.Error("AllSegments should return a copy, not the original slice")
 	}
 }
+
+func TestMessage_SetAndGetRepetition(t *testing.T) {
+	msg := NewEmptyMessage()
+	if err := msg.AddSegment(NewSegment("PID")); err != nil {
+		t.Fatalf("AddSegment() error = %v", err)
+	}
+
+	if err := msg.Set("PID.3[1]", "B2"); err != nil {
+		t.Fatalf("Set(PID.3[1]) error = %v", err)
+	}
+	if err := msg.Set("PID.3[0].1", "A1"); err != nil {
+		t.Fatalf("Set(PID.3[0].1) error = %v", err)
+	}
+
+	if got, _ := msg.Get("PID.3[1]"); got != "B2" {
+		t.Errorf("Get(PID.3[1]) = %q, want %q", got, "B2")
+	}
+	all, err := msg.GetAll("PID.3")
+	if err != nil || len(all) != 2 || all[0] != "A1" || all[1] != "B2" {
+		t.Errorf("GetAll(PID.3) = %q, %v, want [A1 B2]", all, err)
+	}
+}
+
+func TestMessage_GetDelimiterFields(t *testing.T) {
+	seg, err := ParseSegment([]rune(`MSH|^~\&|APP`), DefaultDelimiters())
+	if err != nil {
+		t.Fatalf("ParseSegment() error = %v", err)
+	}
+	msg := NewMessage([]Segment{seg}, nil)
+
+	for location, want := range map[string]string{"MSH.1": "|", "MSH.2": `^~\&`, "MSH.3": "APP"} {
+		got, err := msg.Get(location)
+		if err != nil || got != want {
+			t.Errorf("Get(%s) = %q, %v, want %q", location, got, err, want)
+		}
+	}
+}

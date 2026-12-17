@@ -227,6 +227,11 @@ func (m *message) GetAt(loc *Location) (string, error) {
 	}
 	rep, ok := field.Repetition(repIndex)
 	if !ok {
+		// A field that holds its value unparsed, as MSH-1 and MSH-2 do, has
+		// no repetitions; the value is its first and only one.
+		if repIndex == 0 && field.RepetitionCount() == 0 && !loc.HasComponent() {
+			return field.Value(), nil
+		}
 		// No repetition at this index, return empty
 		return "", nil
 	}

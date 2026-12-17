@@ -3,7 +3,7 @@ package escape
 import (
 	"testing"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
 )
 
 func TestNew(t *testing.T) {
@@ -779,5 +779,36 @@ func BenchmarkRoundTrip(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		escaped := e.Escape(input)
 		e.Unescape(escaped)
+	}
+}
+
+func TestEscaper_EscapeFramingCharacters(t *testing.T) {
+	// A carriage return ends a segment and FS CR ends an MLLP frame, so a
+	// value must not carry them as they are.
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"carriage return", "one\rtwo", `one\X0D\two`},
+		{"line feed", "one\ntwo", `one\X0A\two`},
+		{"both", "one\r\ntwo", `one\X0D\\X0A\two`},
+		{"MLLP start block", "one\x0btwo", `one\X0B\two`},
+		{"MLLP end block", "one\x1c\rtwo", `one\X1C\\X0D\two`},
+		{"next to a delimiter", "a|b\r", `a\F\b\X0D\`},
+		{"tab is left alone", "one\ttwo", "one\ttwo"},
+	}
+
+	e := New(nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := e.Escape(tt.input)
+			if got != tt.want {
+				t.Errorf("Escape(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+			if back := e.Unescape(got); back != tt.input {
+				t.Errorf("Unescape(%q) = %q, want %q", got, back, tt.input)
+			}
+		})
 	}
 }

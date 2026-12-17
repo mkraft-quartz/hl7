@@ -7,7 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
+	"github.com/mkraft-quartz/hl7/internal/escape"
 )
 
 // Marshal errors.
@@ -123,7 +124,7 @@ func (m *marshaler) marshalStruct(msg hl7.Message, rv reflect.Value) error {
 		tag := fieldType.Tag.Get(m.config.tagName)
 		if tag == "" {
 			// Check if it's a nested struct without a tag
-			if field.Kind() == reflect.Struct && fieldType.Type != reflect.TypeOf(time.Time{}) {
+			if isNestedStruct(field.Type()) {
 				if err := m.marshalStruct(msg, field); err != nil {
 					return err
 				}
@@ -146,7 +147,7 @@ func (m *marshaler) marshalStruct(msg hl7.Message, rv reflect.Value) error {
 		}
 
 		// Marshal field into message
-		if err := m.marshalField(msg, field, fieldType, tagInfo); err != nil {
+		if err := m.marshalField(msg, field, tagInfo); err != nil {
 			return fmt.Errorf("field %s: %w", fieldType.Name, err)
 		}
 	}
@@ -155,12 +156,7 @@ func (m *marshaler) marshalStruct(msg hl7.Message, rv reflect.Value) error {
 }
 
 // marshalField marshals a single field into the message.
-func (m *marshaler) marshalField(msg hl7.Message, field reflect.Value, fieldType reflect.StructField, tagInfo *tagInfo) error {
-	// Handle slice types for repetitions
-	if field.Kind() == reflect.Slice {
-		return m.marshalSlice(msg, field, tagInfo)
-	}
-
+func (m *marshaler) marshalField(msg hl7.Message, field reflect.Value, tagInfo *tagInfo) error {
 	// Handle pointer types
 	if field.Kind() == reflect.Ptr {
 		if field.IsNil() {
@@ -169,8 +165,13 @@ func (m *marshaler) marshalField(msg hl7.Message, field reflect.Value, fieldType
 		field = field.Elem()
 	}
 
+	// Handle slice types: repetitions of a field, or segments
+	if field.Kind() == reflect.Slice {
+		return m.marshalSlice(msg, field, tagInfo)
+	}
+
 	// Handle nested structs (but not time.Time)
-	if field.Kind() == reflect.Struct && fieldType.Type != reflect.TypeOf(time.Time{}) {
+	if isNestedStruct(field.Type()) {
 		return m.marshalNestedStruct(msg, field, tagInfo)
 	}
 
@@ -185,18 +186,30 @@ func (m *marshaler) marshalField(msg hl7.Message, field reflect.Value, fieldType
 	}
 
 	// Set value in message, creating segment if necessary
-	return m.setMessageValue(msg, tagInfo.location, value)
+	return m.setMessageValue(msg, tagInfo, value)
 }
 
-// marshalSlice marshals a slice field into the message (for repetitions).
+// marshalSlice marshals a slice field into the message. Element i goes to
+// repetition i of the field the tag names, or to segment i of that name when
+// the elements are segments. Empty and nil elements are not written, but keep
+// their place: the elements after them do not move up.
 func (m *marshaler) marshalSlice(msg hl7.Message, field reflect.Value, tagInfo *tagInfo) error {
 	if field.Len() == 0 {
 		return nil
 	}
 
-	// For now, we handle the first element
-	// Full repetition support requires message interface changes
-	// to support setting multiple repetitions
+	loc, bySegment, err := sliceLocation(tagInfo)
+	if err != nil {
+		return err
+	}
+
+	elemType := field.Type().Elem()
+	if elemType.Kind() == reflect.Ptr {
+		elemType = elemType.Elem()
+	}
+	if bySegment && !loc.HasField() && !isNestedStruct(elemType) {
+		return fmt.Errorf("%w: %s names no field for the elements", hl7.ErrInvalidLocation, tagInfo.location)
+	}
 
 	for i := 0; i < field.Len(); i++ {
 		elem := field.Index(i)
@@ -209,6 +222,16 @@ func (m *marshaler) marshalSlice(msg hl7.Message, field reflect.Value, tagInfo *
 			elem = elem.Elem()
 		}
 
+		elemTag := *tagInfo
+		elemTag.location = elementLocation(loc, bySegment, i)
+
+		if isNestedStruct(elem.Type()) {
+			if err := m.marshalNestedStruct(msg, elem, &elemTag); err != nil {
+				return err
+			}
+			continue
+		}
+
 		value, err := m.fieldToString(elem, tagInfo)
 		if err != nil {
 			return err
@@ -218,18 +241,45 @@ func (m *marshaler) marshalSlice(msg hl7.Message, field reflect.Value, tagInfo *
 			continue
 		}
 
-		// For the first element, set normally
-		// For subsequent elements, we would need SetRepetition or similar
-		if i == 0 {
-			if err := m.setMessageValue(msg, tagInfo.location, value); err != nil {
-				return err
-			}
+		if err := m.setMessageValue(msg, &elemTag, value); err != nil {
+			return err
 		}
-		// Note: Additional repetitions require message interface support
-		// which may not be fully implemented yet
 	}
 
 	return nil
+}
+
+// sliceLocation parses the location of a slice field and reports whether its
+// elements are segments. They are when the tag says so, and when the tag
+// names a segment alone, since a segment has no repetitions but its own.
+func sliceLocation(tagInfo *tagInfo) (loc *hl7.Location, bySegment bool, err error) {
+	loc, err = hl7.ParseLocation(tagInfo.location)
+	if err != nil {
+		return nil, false, err
+	}
+
+	bySegment = tagInfo.segments || !loc.HasField()
+
+	// The index a slice fills must be free for its elements
+	if bySegment && loc.HasSegmentIndex() {
+		return nil, false, fmt.Errorf("%w: %s has a segment index, and so has each element", hl7.ErrInvalidLocation, tagInfo.location)
+	}
+	if !bySegment && loc.HasRepetition() {
+		return nil, false, fmt.Errorf("%w: %s has a repetition index, and so has each element", hl7.ErrInvalidLocation, tagInfo.location)
+	}
+
+	return loc, bySegment, nil
+}
+
+// elementLocation returns the location of element i of a slice at loc.
+func elementLocation(loc *hl7.Location, bySegment bool, i int) string {
+	elemLoc := loc.Clone()
+	if bySegment {
+		elemLoc.SegmentIndex = i
+	} else {
+		elemLoc.Repetition = i
+	}
+	return elemLoc.String()
 }
 
 // marshalNestedStruct handles nested struct fields.
@@ -269,7 +319,71 @@ func (m *marshaler) marshalNestedStruct(msg hl7.Message, field reflect.Value, ta
 			continue
 		}
 
-		if err := m.marshalField(msg, nestedField, nestedFieldType, nestedTagInfo); err != nil {
+		if err := m.marshalField(msg, nestedField, nestedTagInfo); err != nil {
+			return fmt.Errorf("nested field %s: %w", nestedFieldType.Name, err)
+		}
+	}
+
+	return nil
+}
+
+// setMessageValue sets a value in the message, creating the segment if
+// necessary. The value is escaped, so that a delimiter or a line break in it
+// stays part of the value instead of starting a new field or segment; a field
+// tagged raw holds HL7 text already and is written as it is.
+func (m *marshaler) setMessageValue(msg hl7.Message, tagInfo *tagInfo, value string) error {
+	loc, err := hl7.ParseLocation(tagInfo.location)
+	if err != nil {
+		return err
+	}
+
+	if err := ensureSegment(msg, loc); err != nil {
+		return err
+	}
+
+	if !tagInfo.raw && !isDelimiterField(loc) {
+		value = escape.New(msg.Delimiters()).Escape(value)
+	}
+
+	return msg.SetAt(loc, value)
+}
+
+// ensureSegment adds segments to the message until the one loc names is
+// there. An MSH segment starts with its two delimiter fields and goes first;
+// a further segment of a name the message already has goes after the last of
+// them, so that repeated segments stay together; any other goes to the end.
+func ensureSegment(msg hl7.Message, loc *hl7.Location) error {
+	want := 1
+	if loc.HasSegmentIndex() {
+		want = loc.SegmentIndex + 1
+	}
+
+	for have := len(msg.Segments(loc.Segment)); have < want; have++ {
+		seg := hl7.NewSegment(loc.Segment)
+		all := msg.AllSegments()
+		at := len(all)
+
+		if loc.Segment == mshSegment {
+			delims := msg.Delimiters()
+			if err := seg.SetField(1, hl7.NewField(1, delims.MSH1())); err != nil {
+				return err
+			}
+			if err := seg.SetField(2, hl7.NewField(2, delims.RequiredEncodingCharacters())); err != nil {
+				return err
+			}
+			if have == 0 {
+				at = 0
+			}
+		}
+
+		for i := len(all) - 1; i >= 0 && have > 0; i-- {
+			if all[i].Name() == loc.Segment {
+				at = i + 1
+				break
+			}
+		}
+
+		if err := msg.InsertSegment(at, seg); err != nil {
 			return err
 		}
 	}
@@ -277,26 +391,19 @@ func (m *marshaler) marshalNestedStruct(msg hl7.Message, field reflect.Value, ta
 	return nil
 }
 
-// setMessageValue sets a value in the message, creating the segment if necessary.
-func (m *marshaler) setMessageValue(msg hl7.Message, location, value string) error {
-	// Parse the location to extract segment name
-	loc, err := hl7.ParseLocation(location)
-	if err != nil {
-		return err
-	}
+// mshSegment is the name of the message header segment.
+const mshSegment = "MSH"
 
-	// Check if segment exists, create if not
-	_, found := msg.Segment(loc.Segment)
-	if !found {
-		// Create and add the segment
-		seg := hl7.NewSegment(loc.Segment)
-		if err := msg.AddSegment(seg); err != nil {
-			return err
-		}
-	}
+// isDelimiterField reports whether loc is MSH-1 or MSH-2. They hold the
+// delimiters themselves, so their values are never escaped or unescaped.
+func isDelimiterField(loc *hl7.Location) bool {
+	return loc.Segment == mshSegment && (loc.Field == 1 || loc.Field == 2)
+}
 
-	// Now set the value
-	return msg.Set(location, value)
+// isNestedStruct reports whether t is a struct whose fields carry the
+// locations, which is every struct but time.Time.
+func isNestedStruct(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t != reflect.TypeOf(time.Time{})
 }
 
 // fieldToString converts a field value to its string representation.

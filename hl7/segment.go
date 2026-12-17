@@ -303,20 +303,11 @@ func (s *segment) Get(location string) (string, error) {
 	}
 
 	// If only field specified, return full field value
-	if loc.component == 0 && loc.subcomponent == 0 {
+	if loc.repetition < 0 && loc.component == 0 && loc.subcomponent == 0 {
 		return field.Value(), nil
 	}
 
-	// Build field-level location string
-	fieldLoc := ""
-	if loc.component > 0 {
-		fieldLoc = fmt.Sprintf(".%d", loc.component)
-		if loc.subcomponent > 0 {
-			fieldLoc = fmt.Sprintf(".%d.%d", loc.component, loc.subcomponent)
-		}
-	}
-
-	return field.Get(fieldLoc)
+	return field.Get(loc.fieldLocation())
 }
 
 // GetAll retrieves all values at the specified location (for repeating fields).
@@ -329,6 +320,15 @@ func (s *segment) GetAll(location string) ([]string, error) {
 	field, ok := s.Field(loc.field)
 	if !ok {
 		return nil, nil
+	}
+
+	// A named repetition is the only value there is
+	if loc.repetition >= 0 {
+		val, err := field.Get(loc.fieldLocation())
+		if err != nil {
+			return nil, err
+		}
+		return []string{val}, nil
 	}
 
 	// If only field specified, return values from all repetitions
@@ -386,18 +386,8 @@ func (s *segment) Set(location string, value string) error {
 		s.fields = append(s.fields, NewField(len(s.fields)+1, ""))
 	}
 
-	// If only setting field value
-	if loc.component == 0 && loc.subcomponent == 0 {
-		return s.fields[loc.field-1].Set("", value)
-	}
-
-	// Build field-level location string
-	fieldLoc := fmt.Sprintf(".%d", loc.component)
-	if loc.subcomponent > 0 {
-		fieldLoc = fmt.Sprintf(".%d.%d", loc.component, loc.subcomponent)
-	}
-
-	return s.fields[loc.field-1].Set(fieldLoc, value)
+	// Without a repetition or component this replaces the whole field
+	return s.fields[loc.field-1].Set(loc.fieldLocation(), value)
 }
 
 // SetField sets the field at the 1-based sequence number.
@@ -464,16 +454,29 @@ func (s *segment) encodeMSH(delims *Delimiters) []byte {
 
 	buf.WriteString("MSH")
 
-	// MSH-1: Field separator (no preceding separator)
+	// MSH-1: Field separator (no preceding separator). A segment built with
+	// NewSegment has an empty MSH-1; without the separator every later field
+	// would be read one position early.
+	msh1 := ""
 	if len(s.fields) > 0 && s.fields[0] != nil {
-		buf.WriteString(s.fields[0].Value())
-	} else {
-		buf.WriteRune(delims.Field)
+		msh1 = s.fields[0].Value()
 	}
+	if msh1 == "" {
+		msh1 = delims.MSH1()
+	}
+	buf.WriteString(msh1)
 
-	// MSH-2: Encoding characters (no preceding separator, value written directly)
-	if len(s.fields) > 1 && s.fields[1] != nil {
-		buf.WriteString(s.fields[1].Value())
+	// MSH-2: Encoding characters (no preceding separator, value written
+	// directly), from the delimiters when the field is there but empty.
+	if len(s.fields) > 1 {
+		msh2 := ""
+		if s.fields[1] != nil {
+			msh2 = s.fields[1].Value()
+		}
+		if msh2 == "" {
+			msh2 = delims.RequiredEncodingCharacters()
+		}
+		buf.WriteString(msh2)
 	}
 
 	// MSH-3 onwards: Regular field encoding (preceded by field separator)
@@ -495,12 +498,31 @@ func (s *segment) String() string {
 // segmentLocation holds parsed location components for internal use.
 type segmentLocation struct {
 	field        int
+	repetition   int // 0-based, -1 when the location names none
 	component    int
 	subcomponent int
 }
 
-// parseSegmentLocation parses a location string like ".5.1.2" into components.
-// Returns field, component, subcomponent (all 1-based, 0 means not specified).
+// fieldLocation returns the part of the location below the field, in the
+// form Field.Get and Field.Set take: "[rep].component.subcomponent".
+func (l *segmentLocation) fieldLocation() string {
+	var sb strings.Builder
+	if l.repetition >= 0 {
+		sb.WriteString("[" + strconv.Itoa(l.repetition) + "]")
+	}
+	if l.component > 0 {
+		sb.WriteString("." + strconv.Itoa(l.component))
+		if l.subcomponent > 0 {
+			sb.WriteString("." + strconv.Itoa(l.subcomponent))
+		}
+	}
+	return sb.String()
+}
+
+// parseSegmentLocation parses a location string like ".5.1.2" or ".13[1].4"
+// into its parts: field, component and subcomponent are 1-based (0 means not
+// specified), the repetition in brackets after the field is 0-based (-1 means
+// not specified).
 func parseSegmentLocation(location string) (*segmentLocation, error) {
 	location = strings.TrimSpace(location)
 	if location == "" {
@@ -521,7 +543,26 @@ func parseSegmentLocation(location string) (*segmentLocation, error) {
 	}
 
 	parts := strings.Split(location, ".")
-	loc := &segmentLocation{}
+	loc := &segmentLocation{repetition: -1}
+
+	// Parse the repetition index after the field number, if there is one
+	if open := strings.Index(parts[0], "["); open >= 0 {
+		if !strings.HasSuffix(parts[0], "]") {
+			return nil, &LocationError{
+				Location: parts[0],
+				Reason:   "missing closing bracket",
+			}
+		}
+		rep, err := strconv.Atoi(parts[0][open+1 : len(parts[0])-1])
+		if err != nil || rep < 0 {
+			return nil, &LocationError{
+				Location: parts[0],
+				Reason:   "invalid repetition index",
+			}
+		}
+		loc.repetition = rep
+		parts[0] = parts[0][:open]
+	}
 
 	// Parse field number
 	field, err := strconv.Atoi(parts[0])

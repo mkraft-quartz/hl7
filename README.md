@@ -1,7 +1,7 @@
 # GoLevel7
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/Alexander-68/golevel7v2.svg)](https://pkg.go.dev/github.com/Alexander-68/golevel7v2)
-[![Go Report Card](https://goreportcard.com/badge/github.com/Alexander-68/golevel7v2)](https://goreportcard.com/report/github.com/Alexander-68/golevel7v2)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mkraft-quartz/hl7.svg)](https://pkg.go.dev/github.com/mkraft-quartz/hl7)
+[![Go Report Card](https://goreportcard.com/badge/github.com/mkraft-quartz/hl7)](https://goreportcard.com/report/github.com/mkraft-quartz/hl7)
 
 A comprehensive Go library for parsing, encoding, and manipulating HL7 v2.x healthcare messages.
 
@@ -19,7 +19,7 @@ A comprehensive Go library for parsing, encoding, and manipulating HL7 v2.x heal
 ## Installation
 
 ```bash
-go get github.com/Alexander-68/golevel7v2
+go get github.com/mkraft-quartz/hl7
 ```
 
 Requires Go 1.21 or later.
@@ -35,7 +35,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/Alexander-68/golevel7v2/parse"
+    "github.com/mkraft-quartz/hl7/parse"
 )
 
 func main() {
@@ -70,8 +70,8 @@ import (
     "log"
     "time"
 
-    "github.com/Alexander-68/golevel7v2/marshal"
-    "github.com/Alexander-68/golevel7v2/parse"
+    "github.com/mkraft-quartz/hl7/marshal"
+    "github.com/mkraft-quartz/hl7/parse"
 )
 
 type Patient struct {
@@ -92,7 +92,7 @@ func main() {
 
     // Unmarshal into struct
     var patient Patient
-    if err := marshal.Unmarshal(msg, &patient); err != nil {
+    if err := marshal.NewUnmarshaler().Unmarshal(msg, &patient); err != nil {
         log.Fatal(err)
     }
 
@@ -109,8 +109,8 @@ package main
 import (
     "fmt"
 
-    "github.com/Alexander-68/golevel7v2/parse"
-    "github.com/Alexander-68/golevel7v2/validate"
+    "github.com/mkraft-quartz/hl7/parse"
+    "github.com/mkraft-quartz/hl7/validate"
 )
 
 func main() {
@@ -144,9 +144,9 @@ import (
     "context"
     "log"
 
-    "github.com/Alexander-68/golevel7v2/ack"
-    "github.com/Alexander-68/golevel7v2/hl7"
-    "github.com/Alexander-68/golevel7v2/mllp"
+    "github.com/mkraft-quartz/hl7/ack"
+    "github.com/mkraft-quartz/hl7/hl7"
+    "github.com/mkraft-quartz/hl7/mllp"
 )
 
 func main() {
@@ -181,8 +181,8 @@ import (
     "log"
     "time"
 
-    "github.com/Alexander-68/golevel7v2/mllp"
-    "github.com/Alexander-68/golevel7v2/parse"
+    "github.com/mkraft-quartz/hl7/mllp"
+    "github.com/mkraft-quartz/hl7/parse"
 )
 
 func main() {
@@ -321,23 +321,43 @@ framedData, _ := encoder.Encode(msg)
 Map between Go structs and HL7 messages:
 
 ```go
+type Contact struct {
+    Number string `hl7:"1"` // component 1 of each repetition
+    Email  string `hl7:"4"`
+}
+
 type ADTMessage struct {
-    MessageType    string    `hl7:"MSH.9"`
-    SendingApp     string    `hl7:"MSH.3"`
-    MessageTime    time.Time `hl7:"MSH.7"`
-    PatientID      string    `hl7:"PID.3.1"`
-    PatientName    string    `hl7:"PID.5"`
-    DOB            time.Time `hl7:"PID.7"`
-    Gender         string    `hl7:"PID.8"`
+    MessageType  string    `hl7:"MSH.9.1"`
+    TriggerEvent string    `hl7:"MSH.9.2"`
+    SendingApp   string    `hl7:"MSH.3"`
+    MessageTime  time.Time `hl7:"MSH.7"`
+    PatientID    string    `hl7:"PID.3.1"`
+    FamilyName   string    `hl7:"PID.5.1"`
+    GivenName    string    `hl7:"PID.5.2"`
+    DOB          time.Time `hl7:"PID.7,format=20060102"`
+    Gender       string    `hl7:"PID.8"`
+    Contacts     []Contact `hl7:"PID.13"`          // repetitions: a^^^b~c^^^d
+    Notes        []string  `hl7:"NTE.3,segments"`  // one NTE segment per note
 }
 
 // Unmarshal (HL7 -> struct)
 var adt ADTMessage
-err := marshal.Unmarshal(msg, &adt)
+err := marshal.NewUnmarshaler().Unmarshal(msg, &adt)
 
-// Marshal (struct -> HL7)
-err := marshal.Marshal(&adt, msg)
+// Marshal (struct -> new HL7 message, MSH first)
+msg, err := marshal.NewMarshaler().Marshal(&adt)
+
+// Marshal into a message that exists
+err = marshal.NewMarshaler().MarshalInto(msg, &adt)
 ```
+
+Values are data: the marshaler escapes delimiters and line breaks in them
+(`Smith|Jones` is written as `Smith\F\Jones`), and the unmarshaler resolves the
+escape sequences again. Tag a field `raw` when its value is HL7 text already,
+such as a whole name `Smith^John`.
+
+**Tag options:** `omitempty`, `format=<layout>`, `raw`, `segments`, and `-` to
+ignore a field.
 
 **Marshaler Options:**
 

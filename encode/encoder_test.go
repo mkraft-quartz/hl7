@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Alexander-68/golevel7v2/encode"
-	"github.com/Alexander-68/golevel7v2/hl7"
-	"github.com/Alexander-68/golevel7v2/parse"
+	"github.com/mkraft-quartz/hl7/encode"
+	"github.com/mkraft-quartz/hl7/hl7"
+	"github.com/mkraft-quartz/hl7/parse"
 )
 
 // Sample HL7 messages for testing

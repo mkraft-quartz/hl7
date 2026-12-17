@@ -1029,3 +1029,84 @@ func TestParseSegmentLocation(t *testing.T) {
 		})
 	}
 }
+
+func TestSegment_SetAndGetRepetition(t *testing.T) {
+	seg := NewSegment("PID")
+
+	if err := seg.Set("13[1].4", "second@example.org"); err != nil {
+		t.Fatalf("Set(13[1].4) error = %v", err)
+	}
+	if err := seg.Set("13[0].1", "+491700000001"); err != nil {
+		t.Fatalf("Set(13[0].1) error = %v", err)
+	}
+	if err := seg.Set("3[2]", "C3"); err != nil {
+		t.Fatalf("Set(3[2]) error = %v", err)
+	}
+
+	want := "PID|||~~C3||||||||||+491700000001~^^^second@example.org"
+	if got := seg.String(); got != want {
+		t.Errorf("segment = %q, want %q", got, want)
+	}
+
+	tests := []struct {
+		location string
+		want     string
+	}{
+		{"13[1].4", "second@example.org"},
+		{"13[0].1", "+491700000001"},
+		{"13[1].1", ""},
+		{"13[5].1", ""},
+		{"3[2]", "C3"},
+		{"3[0]", ""},
+	}
+	for _, tt := range tests {
+		got, err := seg.Get(tt.location)
+		if err != nil {
+			t.Errorf("Get(%s) error = %v", tt.location, err)
+		}
+		if got != tt.want {
+			t.Errorf("Get(%s) = %q, want %q", tt.location, got, tt.want)
+		}
+	}
+
+	all, err := seg.GetAll("13[1].4")
+	if err != nil || len(all) != 1 || all[0] != "second@example.org" {
+		t.Errorf("GetAll(13[1].4) = %q, %v, want the one value", all, err)
+	}
+
+	for _, bad := range []string{"13[1", "13[x].1", "13[-1]"} {
+		if err := seg.Set(bad, "v"); err == nil {
+			t.Errorf("Set(%s) error = nil, want an error", bad)
+		}
+	}
+}
+
+func TestSegment_HandBuiltMSHHasDelimiters(t *testing.T) {
+	// NewSegment leaves MSH-1 and MSH-2 empty. Encoded without them, MSH-9
+	// would be read as MSH-8.
+	seg := NewSegment("MSH")
+	if err := seg.Set("9.1", "SIU"); err != nil {
+		t.Fatalf("Set(9.1) error = %v", err)
+	}
+	if err := seg.Set("9.2", "S12"); err != nil {
+		t.Fatalf("Set(9.2) error = %v", err)
+	}
+
+	want := `MSH|^~\&|||||||SIU^S12`
+	if got := string(seg.Bytes(DefaultDelimiters())); got != want {
+		t.Errorf("segment = %q, want %q", got, want)
+	}
+
+	parsed, err := ParseSegment([]rune(want), DefaultDelimiters())
+	if err != nil {
+		t.Fatalf("ParseSegment() error = %v", err)
+	}
+	if got, _ := parsed.Get("9.2"); got != "S12" {
+		t.Errorf("MSH-9.2 after parsing = %q, want %q", got, "S12")
+	}
+
+	custom := &Delimiters{Field: '#', Component: '*', Repetition: '~', Escape: '\\', SubComponent: '&', Truncation: '%'}
+	if got, want := string(seg.Bytes(custom)), `MSH#*~\&#######SIU*S12`; got != want {
+		t.Errorf("segment with custom delimiters = %q, want %q", got, want)
+	}
+}

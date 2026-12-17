@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
 )
 
 // Rule defines a validation rule that can be applied to an HL7 message.

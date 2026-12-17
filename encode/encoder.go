@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
 )
 
 // Encoder encodes HL7 messages to their wire format representation.

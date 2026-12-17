@@ -2,10 +2,11 @@ package marshal
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
 )
 
 func TestNewMarshaler(t *testing.T) {
@@ -51,9 +52,11 @@ func TestMarshaler_Errors(t *testing.T) {
 }
 
 func TestMarshaler_StringFields(t *testing.T) {
+	// Name is HL7 text with two components, so it is tagged raw: without the
+	// option the ^ would be escaped (see TestMarshaler_EscapesValues).
 	type Simple struct {
 		ID   string `hl7:"PID.3"`
-		Name string `hl7:"PID.5"`
+		Name string `hl7:"PID.5,raw"`
 	}
 
 	s := Simple{
@@ -498,9 +501,14 @@ func TestMarshaler_SliceField(t *testing.T) {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 
-	// At minimum, the first ID should be set
 	gotID, _ := msg.Get("PID.3")
 	if gotID != "ID1" {
 		t.Errorf("PID.3 = %q, want %q", gotID, "ID1")
+	}
+
+	// Every element is a repetition of the field
+	gotIDs, _ := msg.GetAll("PID.3")
+	if want := []string{"ID1", "ID2", "ID3"}; !reflect.DeepEqual(gotIDs, want) {
+		t.Errorf("all of PID.3 = %q, want %q", gotIDs, want)
 	}
 }

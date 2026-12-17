@@ -3,7 +3,7 @@ package segments
 import (
 	"fmt"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
 )
 
 // ORC represents the Common Order segment.

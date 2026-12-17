@@ -150,6 +150,17 @@ func (d *Delimiters) EncodingCharacters() string {
 	return d.String()
 }
 
+// RequiredEncodingCharacters returns the four encoding characters every HL7
+// v2 version has: component, repetition, escape and subcomponent. Unlike
+// EncodingCharacters it leaves out the truncation character, which exists
+// only from v2.7 on, so it is the MSH-2 value to write when the version of
+// the receiver is not known.
+//
+// Example: "^~\\&" for default delimiters
+func (d *Delimiters) RequiredEncodingCharacters() string {
+	return string([]rune{d.Component, d.Repetition, d.Escape, d.SubComponent})
+}
+
 // MSH1 returns the field separator character as a string (MSH-1 value).
 func (d *Delimiters) MSH1() string {
 	return string(d.Field)

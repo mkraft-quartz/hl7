@@ -8,7 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
+	"github.com/mkraft-quartz/hl7/internal/escape"
 )
 
 // Unmarshal errors.
@@ -94,7 +95,7 @@ func (u *unmarshaler) unmarshalStruct(msg hl7.Message, rv reflect.Value) error {
 		tag := fieldType.Tag.Get(u.config.tagName)
 		if tag == "" {
 			// Check if it's a nested struct without a tag
-			if field.Kind() == reflect.Struct && fieldType.Type != reflect.TypeOf(time.Time{}) {
+			if isNestedStruct(field.Type()) {
 				if err := u.unmarshalStruct(msg, field); err != nil {
 					return err
 				}
@@ -133,34 +134,77 @@ func (u *unmarshaler) unmarshalField(msg hl7.Message, field reflect.Value, field
 	}
 
 	// Handle nested structs (but not time.Time)
-	if field.Kind() == reflect.Struct && fieldType.Type != reflect.TypeOf(time.Time{}) {
+	if isNestedStruct(field.Type()) {
 		return u.unmarshalNestedStruct(msg, field, tagInfo)
 	}
 
 	// Get single value from message
-	value, err := msg.Get(tagInfo.location)
+	value, found, err := u.messageValue(msg, tagInfo)
+	if err != nil || !found {
+		return err
+	}
+
+	return u.setFieldValue(field, value, tagInfo)
+}
+
+// messageValue returns the value at the tag's location with its escape
+// sequences resolved, the reverse of what the marshaler writes; a field
+// tagged raw gets the HL7 text as it stands in the message. found is false
+// when the message has nothing there, which is not an error.
+func (u *unmarshaler) messageValue(msg hl7.Message, tagInfo *tagInfo) (value string, found bool, err error) {
+	loc, err := hl7.ParseLocation(tagInfo.location)
+	if err != nil {
+		return "", false, err
+	}
+
+	value, err = msg.GetAt(loc)
 	if err != nil {
 		// Field not found is not an error for unmarshaling
 		if errors.Is(err, hl7.ErrSegmentNotFound) ||
 			errors.Is(err, hl7.ErrFieldNotFound) ||
 			errors.Is(err, hl7.ErrComponentNotFound) ||
 			errors.Is(err, hl7.ErrSubComponentNotFound) {
-			return nil
+			return "", false, nil
 		}
-		return err
+		return "", false, err
 	}
 
 	if value == "" {
-		return nil
+		return "", false, nil
 	}
 
-	return u.setFieldValue(field, value, tagInfo)
+	return u.unescape(msg, loc, value, tagInfo), true, nil
 }
 
-// unmarshalSlice unmarshals a slice field (for repetitions).
+// unescape resolves the escape sequences in a value read from loc, unless
+// the field is tagged raw or holds the delimiters themselves.
+func (u *unmarshaler) unescape(msg hl7.Message, loc *hl7.Location, value string, tagInfo *tagInfo) string {
+	if tagInfo.raw || isDelimiterField(loc) {
+		return value
+	}
+	return escape.New(msg.Delimiters()).Unescape(value)
+}
+
+// unmarshalSlice unmarshals a slice field: one element per repetition of the
+// field, or one per segment when the elements are segments (see
+// sliceLocation). Without the segments option the repetitions of every
+// segment with the name are read, one after the other.
 func (u *unmarshaler) unmarshalSlice(msg hl7.Message, field reflect.Value, fieldType reflect.StructField, tagInfo *tagInfo) error {
+	loc, bySegment, err := sliceLocation(tagInfo)
+	if err != nil {
+		return err
+	}
+
+	elemType := fieldType.Type.Elem()
+	structElems := isNestedStruct(elemType) ||
+		(elemType.Kind() == reflect.Ptr && isNestedStruct(elemType.Elem()))
+
+	if structElems || bySegment {
+		return u.unmarshalElements(msg, field, tagInfo, loc, bySegment, structElems)
+	}
+
 	// Get all values for this location
-	values, err := msg.GetAll(tagInfo.location)
+	values, err := msg.GetAllAt(loc)
 	if err != nil {
 		// Field not found is not an error
 		if errors.Is(err, hl7.ErrSegmentNotFound) ||
@@ -175,7 +219,6 @@ func (u *unmarshaler) unmarshalSlice(msg hl7.Message, field reflect.Value, field
 	}
 
 	// Create slice of appropriate type
-	elemType := fieldType.Type.Elem()
 	slice := reflect.MakeSlice(fieldType.Type, len(values), len(values))
 
 	for i, value := range values {
@@ -183,19 +226,10 @@ func (u *unmarshaler) unmarshalSlice(msg hl7.Message, field reflect.Value, field
 			continue
 		}
 
-		elem := slice.Index(i)
+		value = u.unescape(msg, loc, value, tagInfo)
 
-		// Handle pointer elements
-		if elemType.Kind() == reflect.Ptr {
-			ptr := reflect.New(elemType.Elem())
-			if err := u.setFieldValue(ptr.Elem(), value, tagInfo); err != nil {
-				return err
-			}
-			elem.Set(ptr)
-		} else {
-			if err := u.setFieldValue(elem, value, tagInfo); err != nil {
-				return err
-			}
+		if err := u.setElement(slice.Index(i), value, tagInfo); err != nil {
+			return err
 		}
 	}
 
@@ -203,26 +237,116 @@ func (u *unmarshaler) unmarshalSlice(msg hl7.Message, field reflect.Value, field
 	return nil
 }
 
-// unmarshalPointer unmarshals a pointer field.
-func (u *unmarshaler) unmarshalPointer(msg hl7.Message, field reflect.Value, fieldType reflect.StructField, tagInfo *tagInfo) error {
-	value, err := msg.Get(tagInfo.location)
-	if err != nil {
-		// Field not found is not an error
-		if errors.Is(err, hl7.ErrSegmentNotFound) ||
-			errors.Is(err, hl7.ErrFieldNotFound) ||
-			errors.Is(err, hl7.ErrComponentNotFound) ||
-			errors.Is(err, hl7.ErrSubComponentNotFound) {
-			return nil
-		}
-		return err
-	}
-
-	if value == "" {
+// unmarshalElements fills a slice whose element i is read from its own
+// location: repetition i of the field, or segment i. This is how a slice of
+// structs is read, and any slice whose elements are segments.
+func (u *unmarshaler) unmarshalElements(msg hl7.Message, field reflect.Value, tagInfo *tagInfo, loc *hl7.Location, bySegment, structElems bool) error {
+	count := elementCount(msg, loc, bySegment)
+	if count == 0 {
 		return nil
 	}
 
+	if bySegment && !loc.HasField() && !structElems {
+		return fmt.Errorf("%w: %s names no field for the elements", hl7.ErrInvalidLocation, tagInfo.location)
+	}
+
+	sliceType := field.Type()
+	elemType := sliceType.Elem()
+	slice := reflect.MakeSlice(sliceType, count, count)
+
+	for i := 0; i < count; i++ {
+		elemTag := *tagInfo
+		elemTag.location = elementLocation(loc, bySegment, i)
+
+		if !structElems {
+			value, found, err := u.messageValue(msg, &elemTag)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue
+			}
+			if err := u.setElement(slice.Index(i), value, tagInfo); err != nil {
+				return err
+			}
+			continue
+		}
+
+		elem := slice.Index(i)
+		if elemType.Kind() == reflect.Ptr {
+			elem.Set(reflect.New(elemType.Elem()))
+			elem = elem.Elem()
+		}
+		if err := u.unmarshalNestedStruct(msg, elem, &elemTag); err != nil {
+			return err
+		}
+	}
+
+	field.Set(slice)
+	return nil
+}
+
+// elementCount returns how many elements the message holds at loc: the
+// segments with its name, or the repetitions of its field in the segment it
+// names (the first one without an index).
+func elementCount(msg hl7.Message, loc *hl7.Location, bySegment bool) int {
+	segs := msg.Segments(loc.Segment)
+	if bySegment {
+		return len(segs)
+	}
+
+	segIndex := 0
+	if loc.HasSegmentIndex() {
+		segIndex = loc.SegmentIndex
+	}
+	if segIndex >= len(segs) {
+		return 0
+	}
+
+	f, ok := segs[segIndex].Field(loc.Field)
+	if !ok {
+		return 0
+	}
+	return f.RepetitionCount()
+}
+
+// setElement sets a slice element from a string, allocating it first when
+// the element is a pointer.
+func (u *unmarshaler) setElement(elem reflect.Value, value string, tagInfo *tagInfo) error {
+	if elem.Kind() == reflect.Ptr {
+		ptr := reflect.New(elem.Type().Elem())
+		if err := u.setFieldValue(ptr.Elem(), value, tagInfo); err != nil {
+			return err
+		}
+		elem.Set(ptr)
+		return nil
+	}
+	return u.setFieldValue(elem, value, tagInfo)
+}
+
+// unmarshalPointer unmarshals a pointer field.
+func (u *unmarshaler) unmarshalPointer(msg hl7.Message, field reflect.Value, fieldType reflect.StructField, tagInfo *tagInfo) error {
+	elemType := fieldType.Type.Elem()
+
+	// A pointer to a nested struct is allocated and filled like the struct
+	if isNestedStruct(elemType) {
+		ptr := reflect.New(elemType)
+		if err := u.unmarshalNestedStruct(msg, ptr.Elem(), tagInfo); err != nil {
+			return err
+		}
+		if !isZeroValue(ptr.Elem()) {
+			field.Set(ptr)
+		}
+		return nil
+	}
+
+	value, found, err := u.messageValue(msg, tagInfo)
+	if err != nil || !found {
+		return err
+	}
+
 	// Create new value and set
-	ptr := reflect.New(fieldType.Type.Elem())
+	ptr := reflect.New(elemType)
 	if err := u.setFieldValue(ptr.Elem(), value, tagInfo); err != nil {
 		return err
 	}

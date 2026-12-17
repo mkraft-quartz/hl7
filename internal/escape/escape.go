@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
 )
 
 // Escaper handles HL7 escape sequence encoding and decoding.
@@ -41,6 +41,13 @@ func New(delims *hl7.Delimiters) *Escaper {
 //   - Subcomponent separator -> \T\
 //   - Repetition separator -> \R\
 //   - Escape character -> \E\
+//   - Carriage return, line feed -> \X0D\, \X0A\
+//   - MLLP start and end block (0x0B, 0x1C) -> \X0B\, \X1C\
+//
+// The last two groups are not delimiters of a message, but of what carries
+// it: a carriage return ends a segment and the block characters end an MLLP
+// frame, so a value holding one would cut the message short. Unescape turns
+// each of them back into the character.
 func (e *Escaper) Escape(value string) string {
 	if value == "" {
 		return value
@@ -53,7 +60,7 @@ func (e *Escaper) Escape(value string) string {
 	for _, r := range value {
 		if r == e.delims.Field || r == e.delims.Component ||
 			r == e.delims.SubComponent || r == e.delims.Repetition ||
-			r == esc {
+			r == esc || isFramingCharacter(r) {
 			needsEscape = true
 			break
 		}
@@ -94,11 +101,25 @@ func (e *Escaper) Escape(value string) string {
 			sb.WriteRune('R')
 			sb.WriteRune(esc)
 		default:
+			if isFramingCharacter(r) {
+				// \Xdd\ with the character's byte
+				sb.WriteRune(esc)
+				sb.WriteRune('X')
+				sb.WriteString(strings.ToUpper(hex.EncodeToString([]byte{byte(r)})))
+				sb.WriteRune(esc)
+				continue
+			}
 			sb.WriteRune(r)
 		}
 	}
 
 	return sb.String()
+}
+
+// isFramingCharacter reports whether r ends a segment or an MLLP frame when
+// it stands in a value as it is.
+func isFramingCharacter(r rune) bool {
+	return r == '\r' || r == '\n' || r == 0x0B || r == 0x1C
 }
 
 // Unescape decodes HL7 escape sequences in the value.

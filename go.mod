@@ -1,3 +1,3 @@
-module github.com/Alexander-68/golevel7v2
+module github.com/mkraft-quartz/hl7
 
 go 1.21

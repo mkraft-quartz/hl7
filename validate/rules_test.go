@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Alexander-68/golevel7v2/hl7"
+	"github.com/mkraft-quartz/hl7/hl7"
 )
 
 // mockMessage implements hl7.Message for testing purposes.
